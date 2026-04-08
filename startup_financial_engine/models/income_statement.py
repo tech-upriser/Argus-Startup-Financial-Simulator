@@ -15,6 +15,7 @@ class IncomeStatement:
                 "month": i + 1,
                 "revenue": self.revenue[i],
                 "cogs": self.cogs[i],
+                "total_costs": self.cogs[i] + self.fixed_expenses, # Added this line
                 "gross_profit": gross_profit,
                 "operating_income": operating_income,
                 "net_cash_flow": operating_income

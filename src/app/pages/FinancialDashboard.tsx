@@ -3,7 +3,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Button } from "../components/ui/button";
-import { Badge } from "../components/ui/badge";
 import {
   LineChart,
   Line,
@@ -22,13 +21,12 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
-import { ChevronDown, ChevronUp, Loader2, Shield } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import {
   runSimulation as callApi,
   getLatestSimulation,
   deleteAllSimulationRuns,
 } from "../../services/simulationApi";
-
 
 interface FinancialInputs {
   startingCash: number;
@@ -48,18 +46,6 @@ interface MonthData {
   burn: number;
 }
 
-// const getGradeStyles = (grade: string) => {
-//   const styleMap: Record<string, { text: string; bg: string; label: string; description: string }> = {
-//     O: { text: "text-emerald-400", bg: "bg-emerald-900", label: "Optimal", description: "Your business is thriving with strong financial health." },
-//     A: { text: "text-green-400", bg: "bg-green-900", label: "Excellent", description: "Your business has excellent financial resilience." },
-//     B: { text: "text-blue-400", bg: "bg-blue-900", label: "Good", description: "Your business has good financial health." },
-//     C: { text: "text-yellow-400", bg: "bg-yellow-900", label: "Fair", description: "Your business has fair financial health. Consider cost optimization." },
-//     D: { text: "text-orange-400", bg: "bg-orange-900", label: "Poor", description: "Your business has limited runway. Action needed soon." },
-//     F: { text: "text-red-400", bg: "bg-red-900", label: "Critical", description: "Your business is at critical risk. Immediate action required." },
-//   };
-//   return styleMap[grade] || styleMap.F;
-// };
-
 export function FinancialDashboard() {
   const [inputs, setInputs] = useState<FinancialInputs>({
     startingCash: 0,
@@ -74,10 +60,6 @@ export function FinancialDashboard() {
   const [showTable, setShowTable] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Inside your FinancialDashboard component in src/app/pages/FinancialDashboard.tsx
-
-  // src/app/pages/FinancialDashboard.tsx
 
   useEffect(() => {
     const fetchAndSimulate = async () => {
@@ -106,7 +88,6 @@ export function FinancialDashboard() {
     fetchAndSimulate();
   }, []);
 
-
   const handleDeleteHistory = async () => {
     if (!window.confirm("Are you sure you want to clear your saved data?")) return;
 
@@ -130,15 +111,21 @@ export function FinancialDashboard() {
     }
   };
 
-
   const runSimulation = async (overrideInputs?: FinancialInputs) => {
     const currentInputs = overrideInputs || inputs;
     setLoading(true);
     setError(null);
     try {
+      const growthRate = currentInputs.revenueGrowth / 100;
+      
+      // 1. Generate 12 months of compounded revenue for Year 1
+      const compoundedSalesYear1 = Array.from({ length: 12 }, (_, i) => 
+        Math.round(currentInputs.monthlyRevenue * Math.pow(1 + growthRate, i))
+      );
+
       const result = await callApi({
         price_per_unit: 1,
-        monthly_unit_sales: Array(12).fill(Math.round(currentInputs.monthlyRevenue)),
+        monthly_unit_sales: compoundedSalesYear1,
         cost_per_unit: currentInputs.variableCostPercent / 100,
         rent: currentInputs.fixedCosts,
         payroll: currentInputs.payroll,
@@ -150,19 +137,19 @@ export function FinancialDashboard() {
         loan_amount: 0,
         loan_interest_rate: 0,
         equipment_life_years: 5,
-        revenue_growth_rate: currentInputs.revenueGrowth / 100,
+        revenue_growth_rate: growthRate,
         cost_growth_rate: 0,
         fixed_expense_growth_rate: 0,
       });
 
-      // 1. Combine baseline years into one timeline
+      // 2. Combine baseline years into one timeline
       const baselineTimeline = [
         ...result.year1,
-        ...result.year2.map((d) => ({ ...d, month: d.month + 12 })),
-        ...result.year3.map((d) => ({ ...d, month: d.month + 24 })),
+        ...result.year2.map((d: any) => ({ ...d, month: d.month + 12 })),
+        ...result.year3.map((d: any) => ({ ...d, month: d.month + 24 })),
       ];
 
-      // 2. Combine scenario years into one timeline
+      // 3. Combine scenario years into one timeline
       const scenarioTimeline = [
         ...result.scenario_year1,
         ...result.scenario_year2.map((d: any) => ({ ...d, month: d.month + 12 })),
@@ -172,23 +159,21 @@ export function FinancialDashboard() {
       let currentBaselineCash = currentInputs.startingCash;
       let currentScenarioCash = currentInputs.startingCash;
 
-      // 3. Map both timelines into the simulationData state
+      // 4. Map both timelines using the BACKEND'S data as the absolute source of truth
       const data: MonthData[] = baselineTimeline.map((d: any, idx: number) => {
         const s = scenarioTimeline[idx];
-        const costs = Math.round(d.total_costs || 0);
-        const burn = Math.round(d.operating_income < 0 ? Math.abs(d.operating_income) : 0);
-        const row = {
-          month: d.month,
-          cash: Math.round(currentBaselineCash),
-          scenarioCash: Math.round(currentScenarioCash), // Tracking scenario impact
-          revenue: Math.round(d.revenue),
-          costs,
-          burn,
-        };
 
         currentBaselineCash += d.operating_income;
         currentScenarioCash += s.operating_income;
-        return row;
+
+        return {
+          month: d.month,
+          cash: Math.round(currentBaselineCash),
+          scenarioCash: Math.round(currentScenarioCash),
+          revenue: Math.round(d.revenue),
+          costs: Math.round(d.revenue - d.operating_income),
+          burn: Math.round(d.operating_income < 0 ? Math.abs(d.operating_income) : 0),
+        };
       });
 
       setSimulationData(data);
@@ -199,56 +184,23 @@ export function FinancialDashboard() {
     }
   };
 
-  const currentData = simulationData.length > 0 ? simulationData[0] : null;
-  const runway = currentData
-    ? simulationData.findIndex((d) => d.cash < 0)
+  // --- KPI CALCULATIONS ---
+  const lowestCash = simulationData.length > 0 
+    ? Math.min(...simulationData.map(d => d.cash)) 
     : 0;
-  const runwayMonths = runway === -1 ? 24 : runway;
+
+  const breakEvenMonthData = simulationData.find(d => d.burn === 0);
+  const breakEvenMonth = breakEvenMonthData ? breakEvenMonthData.month : null;
+
+  const insolvencyIndex = simulationData.findIndex((d) => d.cash < 0);
+  const runwayMonths = insolvencyIndex === -1 ? 36 : insolvencyIndex + 1;
 
   const getRunwayColor = (months: number) => {
+    if (months >= 36) return "text-emerald-400 bg-emerald-900/30 border-emerald-600";
     if (months > 12) return "text-green-400 bg-green-900/30 border-green-600";
     if (months >= 6) return "text-amber-400 bg-amber-900/30 border-amber-600";
     return "text-red-400 bg-red-900/30 border-red-600";
   };
-  // Inside src/app/pages/FinancialDashboard.tsx
-
-  // src/app/pages/FinancialDashboard.tsx
-
-// src/app/pages/FinancialDashboard.tsx
-
-// const getResilienceMetrics = () => {
-//   if (simulationData.length === 0) return null;
-
-//   const minCash = Math.min(...simulationData.map(d => d.cash));
-//   const avgBurn = simulationData.reduce((acc, d) => acc + (d.burn || 0), 0) / simulationData.length;
-//   const cashCushion = avgBurn > 0 ? minCash / avgBurn : 36;
-//   const horizon = simulationData.length; // 36 months
-
-//   let grade = "F";
-//   // Apply exactly the same logic as startup_financial_engine/resilience.py
-//   if (runwayMonths >= horizon && minCash >= 0) {
-//     grade = (avgBurn === 0 || cashCushion >= 12) ? "O" : "A";
-//   } else if (runwayMonths >= 24) {
-//     grade = "B";
-//   } else if (runwayMonths >= 12) {
-//     grade = "C";
-//   } else if (runwayMonths > 0) {
-//     grade = "D";
-//   }
-
-//   // Use the helper to get styles (or move style logic to a shared util)
-//   const styles = getGradeStyles(grade); 
-
-//   return { 
-//     grade, 
-//     label: styles.label, 
-//     color: `${styles.text} border-${styles.bg.split('-')[1]}-500/50 ${styles.bg}/10`, 
-//     description: styles.description, 
-//     minCash 
-//   };
-// };
-
-  // const metrics = getResilienceMetrics();
 
   return (
     <div className="space-y-6">
@@ -371,38 +323,40 @@ export function FinancialDashboard() {
 
         {/* Main Area */}
         <div className="lg:col-span-3 space-y-6">
+          
           {/* KPI Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            
+            {/* Card 1: Lowest Cash Point */}
             <Card className="shadow-sm">
               <CardContent className="pt-6">
-                <div className="text-sm text-slate-400 mb-1">Current Cash</div>
-                <div className="text-3xl font-semibold text-slate-100">
-                  ${currentData?.cash.toLocaleString() ?? "—"}
+                <div className="text-sm text-slate-400 mb-1">Lowest Cash Point</div>
+                <div className={`text-3xl font-semibold ${lowestCash < 0 ? 'text-red-400' : 'text-slate-100'}`}>
+                  ${lowestCash.toLocaleString()}
                 </div>
               </CardContent>
             </Card>
 
+            {/* Card 2: Break-even Point */}
             <Card className="shadow-sm">
               <CardContent className="pt-6">
-                <div className="text-sm text-slate-400 mb-1">Monthly Burn</div>
+                <div className="text-sm text-slate-400 mb-1">Months to Profitability</div>
                 <div className="text-3xl font-semibold text-slate-100">
-                  ${currentData?.burn.toLocaleString() ?? "—"}
+                  {breakEvenMonth ? `${breakEvenMonth} Months` : "Never"}
                 </div>
               </CardContent>
             </Card>
 
+            {/* Card 3: Runway */}
             <Card className={`shadow-sm border-2 ${getRunwayColor(runwayMonths)}`}>
               <CardContent className="pt-6">
                 <div className="text-sm mb-1">Runway</div>
                 <div className="text-3xl font-semibold">
-                  {simulationData.length > 0
-                    ? runwayMonths === 24
-                      ? "24+ months"
-                      : `${runwayMonths} months`
-                    : "—"}
+                  {runwayMonths >= 36 ? "36+ Months" : `${runwayMonths} Months`}
                 </div>
               </CardContent>
             </Card>
+
           </div>
 
           {/* Cash Projection Chart */}
@@ -476,7 +430,6 @@ export function FinancialDashboard() {
                         dataKey="scenarioCash"
                         stroke="#10b981"
                         strokeWidth={3}
-                        // strokeDasharray="5 5" // Dashed line to distinguish from baseline
                         name="Scenario Projection"
                         dot={false}
                       />
@@ -486,8 +439,6 @@ export function FinancialDashboard() {
               </CardContent>
             </Card>
           )}
-
-          
 
           {/* Monthly Data Table */}
           {simulationData.length > 0 && (
@@ -513,7 +464,7 @@ export function FinancialDashboard() {
                         <TableRow>
                           <TableHead>Month</TableHead>
                           <TableHead className="text-right">Cash Balance</TableHead>
-                          <TableHead className="text-right text-green-400">Scenario Cash</TableHead> {/* New Header */}
+                          <TableHead className="text-right text-green-400">Scenario Cash</TableHead>
                           <TableHead className="text-right">Revenue</TableHead>
                           <TableHead className="text-right">Total Costs</TableHead>
                           <TableHead className="text-right">Monthly Burn</TableHead>
@@ -526,7 +477,7 @@ export function FinancialDashboard() {
                             <TableCell className="text-right">
                               ${data.cash.toLocaleString()}
                             </TableCell>
-                            <TableCell className="text-right text-green-400"> {/* New Cell */}
+                            <TableCell className="text-right text-green-400">
                               ${data.scenarioCash.toLocaleString()}
                             </TableCell>
                             <TableCell className="text-right">
