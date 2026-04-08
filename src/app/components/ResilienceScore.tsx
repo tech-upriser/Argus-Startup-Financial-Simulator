@@ -1,6 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import { Badge } from "./ui/badge";
-import { Shield, TrendingUp, AlertTriangle, AlertCircle } from "lucide-react";
+import { Shield, TrendingUp, AlertTriangle, AlertCircle, ShieldCheck } from "lucide-react";
 
 interface ResilienceScoreProps {
   minCashBalance: number;
@@ -30,16 +30,16 @@ export function ResilienceScore({
   // Grade styling
   const getGradeStyles = (grade: string) => {
     switch (grade) {
-      case "O": // Add this case for Outstanding
-      return {
-        bg: "bg-purple-500",
-        text: "text-purple-400",
-        border: "border-purple-500",
-        ring: "ring-purple-500/20",
-        label: "Outstanding",
-        icon: Shield,
-        description: "Survives full horizon with a strong cash cushion",
-      };
+      case "O": 
+        return {
+          bg: "bg-purple-500",
+          text: "text-purple-400",
+          border: "border-purple-500",
+          ring: "ring-purple-500/20",
+          label: "Outstanding",
+          icon: ShieldCheck,
+          description: "Survives full horizon with a strong cash cushion",
+        };
       case "A":
         return {
           bg: "bg-green-500",
@@ -47,7 +47,7 @@ export function ResilienceScore({
           border: "border-green-500",
           ring: "ring-green-500/20",
           label: "Excellent",
-          icon: Shield,
+          icon: ShieldCheck,
           description: "Strong financial position with ample runway",
         };
       case "B":
@@ -106,46 +106,55 @@ export function ResilienceScore({
   const styles = getGradeStyles(resilienceGrade);
   const Icon = styles.icon;
 
-  // Calculate progress percentage for visual display
   const getProgressPercentage = (grade: string) => {
     switch (grade) {
       case "O": return 100;
-    case "A": return 90;
-    case "B": return 75;
-    case "C": return 60;
-    case "D": return 40;
-    case "F": return 20;
-    default: return 0;
+      case "A": return 90;
+      case "B": return 75;
+      case "C": return 60;
+      case "D": return 40;
+      case "F": return 20;
+      default: return 0;
     }
   };
 
   const progressPercentage = getProgressPercentage(resilienceGrade);
 
+  // Helper to format cash safely
+  const formatCash = (amount: number) => {
+    const absAmount = Math.abs(amount);
+    if (absAmount >= 1000) {
+      return `${amount < 0 ? '-' : ''}${(absAmount / 1000).toFixed(0)}k`;
+    }
+    return `${amount < 0 ? '-' : ''}$${Math.round(absAmount)}`;
+  };
+
   return (
-    <Card className="shadow-sm">
-      <CardHeader>
+    <Card className="shadow-sm border-slate-800 bg-slate-900/50">
+      <CardHeader className="pb-4">
         <CardTitle className="flex items-center gap-2">
           <Shield className="w-5 h-5 text-blue-400" />
           Resilience Score
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="flex flex-col lg:flex-row items-center gap-6">
-          {/* Circular Grade Display */}
-          <div className="relative flex-shrink-0">
+        <div className="flex flex-col lg:flex-row items-center lg:items-start gap-8">
+          
+          {/* Circular SVG Grade Display */}
+          <div className="relative flex-shrink-0 pt-2">
             <div
-              className={`w-32 h-32 rounded-full border-8 ${styles.border} ${styles.ring} ring-8 flex items-center justify-center bg-slate-900`}
+              className={`w-32 h-32 rounded-full border-8 ${styles.border} ${styles.ring} ring-8 flex items-center justify-center bg-slate-950`}
             >
               <div className="text-center">
                 <div className={`text-5xl font-bold ${styles.text}`}>
                   {resilienceGrade}
                 </div>
-                <div className="text-xs text-slate-400 mt-1">{styles.label}</div>
+                <div className={`text-xs mt-1 ${styles.text}`}>{styles.label}</div>
               </div>
             </div>
-            {/* Progress ring visualization */}
+            {/* SVG Progress Ring */}
             <svg
-              className="absolute top-0 left-0 w-32 h-32 -rotate-90"
+              className="absolute top-2 left-0 w-32 h-32 -rotate-90"
               viewBox="0 0 128 128"
             >
               <circle
@@ -161,7 +170,7 @@ export function ResilienceScore({
                 cy="64"
                 r="56"
                 fill="none"
-                stroke={`currentColor`}
+                stroke="currentColor"
                 strokeWidth="8"
                 strokeDasharray={`${(progressPercentage / 100) * 351.858} 351.858`}
                 strokeLinecap="round"
@@ -170,43 +179,39 @@ export function ResilienceScore({
             </svg>
           </div>
 
-          {/* Details */}
-          <div className="flex-1 space-y-4">
+          {/* Details Section */}
+          <div className="flex-1 w-full space-y-6 pt-2">
             <div>
-              <div className="flex items-center gap-2 mb-2">
+              <div className="flex items-center gap-2 mb-3">
                 <Icon className={`w-5 h-5 ${styles.text}`} />
-                <span className="text-sm text-slate-400">{styles.description}</span>
+                <span className="text-sm text-slate-300">{styles.description}</span>
               </div>
               <Badge
                 variant="outline"
-                className={`${styles.bg} ${styles.text} border-0`}
+                className={`${styles.bg} ${styles.text} border-0 px-3 py-1`}
               >
                 {styles.label} Resilience
               </Badge>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-700">
+            <div className="grid grid-cols-2 gap-4 pt-6 border-t border-slate-800/50">
               <div>
                 <div className="text-sm text-slate-400 mb-1">Runway</div>
-                <div className={`text-2xl font-semibold ${styles.text}`}>
-                  {runwayMonths >= 24 ? "24+" : runwayMonths} mo
+                {/* REMOVED 24+ CAP: Now displays actual math directly */}
+                <div className={`text-2xl font-bold ${styles.text}`}>
+                  {runwayMonths} mo
                 </div>
               </div>
               <div>
                 <div className="text-sm text-slate-400 mb-1">Min Cash</div>
-                <div
-                  className={`text-2xl font-semibold ${minCashBalance < 0 ? "text-red-400" : styles.text
-                    }`}
-                >
-                  ${minCashBalance >= 0 ? (minCashBalance / 1000).toFixed(0) : minCashBalance.toLocaleString()}
-                  {minCashBalance >= 0 ? "k" : ""}
+                <div className={`text-2xl font-bold ${minCashBalance < 0 ? "text-red-400" : styles.text}`}>
+                  {formatCash(minCashBalance)}
                 </div>
               </div>
             </div>
 
-            {/* Recommendations based on grade */}
-            {resilienceGrade !== "A" && (
-              <div className="pt-4 border-t border-slate-700">
+            {resilienceGrade !== "A" && resilienceGrade !== "O" && (
+              <div className="pt-4 border-t border-slate-800/50">
                 <div className="text-xs text-slate-400 mb-2">Recommendations:</div>
                 <ul className="text-xs text-slate-300 space-y-1">
                   {resilienceGrade === "F" && (

@@ -1,12 +1,10 @@
 from risk_signals import GRADE_RANK
 
-
 def _parse_float(value, default=0.0):
     try:
         return float(value or 0)
     except (TypeError, ValueError):
         return default
-
 
 def _parse_duration(value):
     if value in (None, "", "permanent"):
@@ -16,10 +14,8 @@ def _parse_duration(value):
     except (TypeError, ValueError):
         return None
 
-
 def _format_money(value):
     return f"${value:,.0f}"
-
 
 def _normalize_event_type(event_type):
     normalized = (event_type or "").strip().lower()
@@ -36,18 +32,25 @@ def _normalize_event_type(event_type):
     }
     return aliases.get(normalized, normalized)
 
+# Finds the decision with the largest financial footprint instead of just index 0
+def _find_primary_decision(decision_snapshots):
+    if not decision_snapshots:
+        return None
+    def _footprint(d):
+        return abs(_parse_float(d.get("impact")))
+    return max(decision_snapshots, key=_footprint)
 
 def _primary_event_type(request, decision_snapshots):
     if request.event_type:
         return _normalize_event_type(request.event_type)
-    if decision_snapshots:
-        return _normalize_event_type(decision_snapshots[0].get("type"))
+    
+    primary_decision = _find_primary_decision(decision_snapshots)
+    if primary_decision:
+        return _normalize_event_type(primary_decision.get("type"))
     return None
-
 
 def _signal_types(signals):
     return {signal["type"] for signal in signals}
-
 
 def _make_suggestion(strategy, impact, trade_off, linked_signal, priority):
     return {
@@ -58,14 +61,12 @@ def _make_suggestion(strategy, impact, trade_off, linked_signal, priority):
         "priority": priority,
     }
 
-
 def _add_unique(suggestions, seen, suggestion):
     key = suggestion["strategy"]
     if key in seen:
         return
     seen.add(key)
     suggestions.append(suggestion)
-
 
 def _largest_fixed_cost_bucket(request):
     buckets = [
@@ -96,7 +97,6 @@ def _largest_fixed_cost_bucket(request):
     ]
     return max(buckets, key=lambda bucket: bucket[1])
 
-
 def _monthly_fixed_cost_total(request):
     return sum(
         [
@@ -106,7 +106,6 @@ def _monthly_fixed_cost_total(request):
             _parse_float(request.utilities),
         ]
     )
-
 
 def _event_context(request, decision_snapshots, event_type):
     context = {
@@ -130,13 +129,13 @@ def _event_context(request, decision_snapshots, event_type):
     if not decision_snapshots:
         return context
 
-    primary_decision = decision_snapshots[0]
+    primary_decision = _find_primary_decision(decision_snapshots)
     context["impact"] = _parse_float(primary_decision.get("impact"))
     context["duration_months"] = _parse_duration(primary_decision.get("duration_months"))
 
     if event_type == "cost_reduction":
         context["monthly_savings"] = max(context["impact"], 0)
-    elif event_type in {"hiring", "expansion"} and context["impact"] < 0:
+    elif event_type in {"hiring", "expansion", "marketing"} and context["impact"] < 0:
         context["recurring_cost"] = abs(context["impact"])
 
     return context
@@ -437,7 +436,6 @@ def _build_target_suggestions(
 
     return suggestions
 
-
 def _finalize(suggestions):
     suggestions.sort(
         key=lambda suggestion: (-suggestion["priority"], suggestion["strategy"])
@@ -446,7 +444,6 @@ def _finalize(suggestions):
         {key: value for key, value in suggestion.items() if key != "priority"}
         for suggestion in suggestions[:3]
     ]
-
 
 def generate_mitigation_suggestions(
     request,

@@ -1,10 +1,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
 import { ShieldCheck, Lightbulb, Loader2 } from "lucide-react";
 import { AlertCircle } from "lucide-react";
-import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import {
   LineChart,
   Line,
@@ -30,7 +28,6 @@ import { ResilienceScore } from "../components/ResilienceScore";
 import {
   getLatestSimulation,
   type SimulationResponse,
-  type MonthData,
 } from "../../services/simulationApi";
 
 interface ScenarioData {
@@ -79,7 +76,6 @@ export function ScenarioComparison() {
     fetchData();
   }, []);
 
-  // Build chart data from the real simulation response
   const scenarioData: ScenarioData[] = useMemo(() => {
     if (!simResult) return [];
 
@@ -108,29 +104,50 @@ export function ScenarioComparison() {
     return data;
   }, [simResult]);
 
-  // Extract risk signals and mitigations from the API response
+  // --- UI BUG FIX: Deduplicate Risk Signals ---
   const riskSignals = useMemo(() => {
     const raw = simResult?.risk_signals;
     if (!raw) return [];
     if (Array.isArray(raw)) return raw;
-    // Backend returns { baseline: [], scenario: [], worst: [] }
+
     const all: any[] = [];
+    const seen = new Set();
+
     for (const key of Object.keys(raw)) {
       const arr = raw[key];
-      if (Array.isArray(arr)) all.push(...arr);
+      if (Array.isArray(arr)) {
+        arr.forEach(signal => {
+          const uniqueKey = `${signal.title}-${signal.message}`;
+          if (!seen.has(uniqueKey)) {
+            seen.add(uniqueKey);
+            all.push(signal);
+          }
+        });
+      }
     }
     return all;
   }, [simResult]);
 
+  // --- UI BUG FIX: Deduplicate Mitigations ---
   const mitigations = useMemo(() => {
     const raw = simResult?.mitigation_suggestions;
     if (!raw) return [];
     if (Array.isArray(raw)) return raw;
-    // Backend returns { baseline: [], scenario: [], worst: [] }
+
     const all: any[] = [];
+    const seen = new Set();
+
     for (const key of Object.keys(raw as Record<string, any>)) {
       const arr = (raw as Record<string, any>)[key];
-      if (Array.isArray(arr)) all.push(...arr);
+      if (Array.isArray(arr)) {
+        arr.forEach(sug => {
+          const uniqueKey = sug.strategy || sug.title;
+          if (!seen.has(uniqueKey)) {
+            seen.add(uniqueKey);
+            all.push(sug);
+          }
+        });
+      }
     }
     return all;
   }, [simResult]);
@@ -151,7 +168,7 @@ export function ScenarioComparison() {
   };
 
   const getResilienceGrade = (runway: number, minCash: number) => {
-    if (runway >= 36 && minCash >= 0) return "A"; // Base grade for full survival
+    if (runway >= 36 && minCash >= 0) return "A"; 
     if (runway >= 24) return "B";
     if (runway >= 12) return "C";
     if (runway > 0) return "D";
@@ -162,14 +179,13 @@ export function ScenarioComparison() {
     setVisibleLines((prev) => ({ ...prev, [line]: !prev[line] }));
   };
 
-  // Use backend resilience data if available, else derive from chart data
   const baselineMetrics = useMemo(() => {
     if (simResult?.resilience?.baseline) {
       const r = simResult.resilience.baseline;
       return {
         runway: r.runway_months ?? getRunway(scenarioData, "baseline"),
-        minCash: r.min_cash ?? getMinCash(scenarioData, "baseline"),
-        endingCash: r.ending_cash ?? getEndingCash(scenarioData, "baseline"),
+        minCash: r.min_cash_balance ?? r.min_cash ?? getMinCash(scenarioData, "baseline"),
+        endingCash: r.ending_cash_balance ?? r.ending_cash ?? getEndingCash(scenarioData, "baseline"),
       };
     }
     return {
@@ -204,7 +220,6 @@ export function ScenarioComparison() {
     {
       variant: "Baseline",
       ...baselineMetrics,
-      // Use backend grade if it exists, otherwise use aligned local logic
       resilienceGrade: simResult?.resilience?.baseline?.grade || getResilienceGrade(baselineMetrics.runway, baselineMetrics.minCash),
       delta: null,
     },
@@ -246,7 +261,7 @@ export function ScenarioComparison() {
             Compare best, expected, and worst case scenarios under uncertainty
           </p>
         </div>
-        <Card className="shadow-sm">
+        <Card className="shadow-sm border-slate-800 bg-slate-900/50">
           <CardContent className="pt-6">
             <div className="flex items-center gap-3 text-amber-400">
               <AlertCircle className="w-5 h-5" />
@@ -307,7 +322,7 @@ export function ScenarioComparison() {
       </div>
 
       {/* Multi-line Chart */}
-      <Card className="shadow-sm">
+      <Card className="shadow-sm border-slate-800 bg-slate-900/50">
         <CardHeader>
           <CardTitle>Cash Under Uncertainty</CardTitle>
         </CardHeader>
@@ -344,7 +359,7 @@ export function ScenarioComparison() {
                 />
                 <Tooltip
                   formatter={(value: number, name: string) => [
-                    `$${value.toLocaleString()}`,
+                    `$${Math.round(value).toLocaleString()}`,
                     name === "best"
                       ? "Best"
                       : name === "expected"
@@ -432,7 +447,7 @@ export function ScenarioComparison() {
       </Card>
 
       {/* Comparison Table */}
-      <Card className="shadow-sm">
+      <Card className="shadow-sm border-slate-800 bg-slate-900/50">
         <CardHeader>
           <CardTitle>Scenario Metrics with Delta Analysis</CardTitle>
           <p className="text-sm text-slate-400 mt-1">
@@ -442,7 +457,7 @@ export function ScenarioComparison() {
         <CardContent>
           <Table>
             <TableHeader>
-              <TableRow>
+              <TableRow className="border-slate-800">
                 <TableHead>Variant</TableHead>
                 <TableHead className="text-right">Minimum Cash</TableHead>
                 <TableHead className="text-right">Runway (months)</TableHead>
@@ -452,10 +467,11 @@ export function ScenarioComparison() {
             </TableHeader>
             <TableBody>
               {comparisonData.map((row) => (
-                <TableRow key={row.variant}>
-                  <TableCell className="font-medium">{row.variant}</TableCell>
+                <TableRow key={row.variant} className="border-slate-800">
+                  <TableCell className="font-medium text-slate-200">{row.variant}</TableCell>
                   <TableCell className="text-right">
-                    ${row.minCash.toLocaleString()}
+                    {/* UI BUG FIX: Removed trailing decimals with Math.round */}
+                    ${Math.round(row.minCash).toLocaleString()}
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
@@ -470,11 +486,12 @@ export function ScenarioComparison() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <span>${row.endingCash.toLocaleString()}</span>
+                      {/* UI BUG FIX: Removed trailing decimals */}
+                      <span>${Math.round(row.endingCash).toLocaleString()}</span>
                       {row.delta && (
                         <span className={`text-xs flex items-center ${row.delta.endingCash >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                           {row.delta.endingCash >= 0 ? <TrendingUp className="w-3 h-3 mr-1" /> : <TrendingDown className="w-3 h-3 mr-1" />}
-                          ${Math.abs(row.delta.endingCash).toLocaleString()}
+                          ${Math.round(Math.abs(row.delta.endingCash)).toLocaleString()}
                         </span>
                       )}
                     </div>
@@ -500,7 +517,6 @@ export function ScenarioComparison() {
         </CardContent>
       </Card>
 
-      {/* Resilience Score Card */}
       <ResilienceScore
         minCashBalance={expectedMetrics.minCash}
         runwayMonths={expectedMetrics.runway}
@@ -508,8 +524,7 @@ export function ScenarioComparison() {
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Risk Signals from Backend */}
-        <Card className="shadow-sm">
+        <Card className="shadow-sm border-slate-800 bg-slate-900/50">
           <CardHeader>
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-600" />
@@ -550,7 +565,6 @@ export function ScenarioComparison() {
           </CardContent>
         </Card>
 
-        {/* Mitigation Suggestions from Backend */}
         <Card className="border-blue-900/30 bg-blue-950/10 shadow-sm">
           <CardHeader>
             <div className="flex items-center gap-2">

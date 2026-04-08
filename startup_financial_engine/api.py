@@ -134,6 +134,7 @@ def _get_active_scenario(db: Session, user_id: int) -> Optional[Scenario]:
         .first()
     )
 
+# --- SMART UI-TO-ENGINE TRANSLATOR ---
 def _decision_to_event_payload(decision: ScenarioDecision) -> Dict[str, Any]:
     payload = {
         "impact": decision.impact,
@@ -147,11 +148,26 @@ def _decision_to_event_payload(decision: ScenarioDecision) -> Dict[str, Any]:
         "duration_months": decision.duration_months,
     }
 
-    if decision.type in {"hire", "hiring"}:
-        payload["recurring_cost"] = abs(min(decision.impact, 0))
+    # 1. Stress Tests (Keep impact exactly as is, they handle negatives natively)
+    if decision.type in {"market_downturn", "customer_churn", "funding_delay", "demand_crash"}:
+        pass
+        
+    # 2. Cost-Saving Decisions (Engine expects abs(impact) for savings)
+    elif decision.type in {"reduce", "automation", "inventory"}:
+        payload["recurring_cost"] = 0
         payload["upfront_cost"] = 0
-    elif decision.type in {"expand", "expansion"}:
-        payload["recurring_cost"] = abs(min(decision.impact, 0))
+        
+    # 3. Investment Decisions (Hire, Expand, Marketing)
+    else:
+        # If UI input is negative, route it to costs!
+        if decision.impact < 0:
+            payload["recurring_cost"] = abs(decision.impact)
+            payload["impact"] = 0 # Zero out revenue lift
+        # If UI input is positive, route it to revenue!
+        else:
+            payload["recurring_cost"] = 0
+            # payload["impact"] remains positive for revenue lift
+            
         payload["upfront_cost"] = 0
 
     return payload
