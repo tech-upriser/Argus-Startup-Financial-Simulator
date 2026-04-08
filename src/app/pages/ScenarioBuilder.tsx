@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -144,11 +144,11 @@ const stressLibrary = [
     color: "border-amber-500/50 bg-amber-950/20 text-amber-400 hover:bg-amber-950/40",
   },
   {
-    type: "demand_crash", // Matches the backend check above
+    type: "demand_crash", 
     name: "Critical Demand Crash",
     icon: TrendingDown,
     description: "Sudden 50% drop in sales volume (uses StressTester engine)",
-    defaultImpact: 0, // Impact is calculated by the % drop in backend, not a flat number
+    defaultImpact: 0, 
     duration: "6",
     color: "border-red-600 bg-red-950/40 text-red-100 hover:bg-red-900/60",
   },
@@ -226,53 +226,73 @@ export function ScenarioBuilder() {
     setSuccess(null);
   };
 
-  const loadScenarioIntoEditor = (scenario: ScenarioWithDetails) => {
-    setActiveScenarioId(scenario.id);
-    setScenarioName(scenario.name);
-    setScenarioDescription(scenario.description || "");
-    setDecisions(
-      (scenario.decisions || []).map((d: ScenarioDecisionPayload & { id?: number }) => fromApiDecision(d))
-    );
-    setSelectedType(null);
-    setError(null);
-    setSuccess(null);
+  const activateAndLoadScenario = async (scenario: ScenarioWithDetails) => {
+    setLoading(true);
+    try {
+      const token = localStorage.getItem("token") || localStorage.getItem("access_token");
+      if (token) {
+        await fetch(`http://localhost:8000/api/scenarios/${scenario.id}/activate`, {
+            method: "PUT",
+            headers: { "Authorization": `Bearer ${token}` }
+        });
+      }
+      
+      setActiveScenarioId(scenario.id);
+      setScenarioName(scenario.name);
+      setScenarioDescription(scenario.description || "");
+      setDecisions(
+        (scenario.decisions || []).map((d: ScenarioDecisionPayload & { id?: number }) => fromApiDecision(d))
+      );
+      setSelectedType(null);
+      setError(null);
+      
+      await refreshScenarios(); 
+      setSuccess(`"${scenario.name}" is now Active! Head to the Dashboard to test it.`);
+    } catch (err) {
+      setError("Failed to activate scenario");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // FETCH: Load from DB on refresh
   useEffect(() => {
-    const loadDecisions = async () => {
+    const loadInitialData = async () => {
+      setLoading(true);
       try {
-        const data = await getActiveDecisions();
-        if (Array.isArray(data)) {
-          setDecisions(data as unknown as Decision[]);
+        const data = await listScenarios();
+        const fetchedScenarios = Array.isArray(data) ? (data as ScenarioWithDetails[]) : [];
+        setScenarios(fetchedScenarios);
+
+        if (fetchedScenarios.length > 0) {
+          const first = fetchedScenarios[0];
+          setActiveScenarioId(first.id);
+          setScenarioName(first.name);
+          setScenarioDescription(first.description || "");
+          setDecisions((first.decisions || []).map((d: any) => fromApiDecision(d)));
         }
       } catch (err) {
-        console.error("Failed to load decisions:", err);
+        console.error("Initialization failed:", err);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
-    loadDecisions();
-    refreshScenarios();
+    
+    loadInitialData();
   }, []);
-
 
   const selectDecisionType = (type: string) => {
     const decision = decisionLibrary.find((entry) => entry.type === type);
-    if (!decision) {
-      return;
-    }
-
+    if (!decision) return;
     setSelectedType(type);
     setConfig((current) => ({ ...current, impact: decision.defaultImpact }));
   };
-
-  // src/app/pages/ScenarioBuilder.tsx
 
   const addDecision = async () => {
     if (!selectedType) return;
     const def = decisionLibrary.find((d) => d.type === selectedType);
 
     const payload = {
+      scenario_id: activeScenarioId, 
       type: selectedType,
       name: def!.name,
       impact: config.impact,
@@ -283,30 +303,34 @@ export function ScenarioBuilder() {
     };
 
     try {
-      const savedDecision = await apiAddDecision(payload);
-      setDecisions([...decisions, { ...payload, id: String(savedDecision.id) }]);
+      if (activeScenarioId === null) {
+        setDecisions([...decisions, { ...payload, id: `temp-${Date.now()}` }]);
+      } else {
+        const savedDecision = await apiAddDecision(payload);
+        setDecisions([...decisions, { ...payload, id: String(savedDecision.id) }]);
+        void refreshScenarios(); 
+      }
       setSelectedType(null);
     } catch (error) {
       console.error("Save Error:", error);
     }
   };
 
-  // Replace deleteDecisionFromEditor with this logic
   const deleteDecision = async (id: string) => {
     try {
-      await deleteDecisionById(id); // Correctly calls DELETE /api/scenarios/decisions/{id}
+      if (activeScenarioId !== null && !id.startsWith("temp-")) {
+        await deleteDecisionById(id);
+        void refreshScenarios(); 
+      }
       setDecisions(prev => prev.filter((d) => d.id !== id));
-      // IMPORTANT: Re-run simulation or refresh state here if needed
     } catch (error) {
       console.error("Delete Error:", error);
     }
   };
 
-  // Quick Stress Test - Apply all three stress scenarios at once
-  // src/app/pages/ScenarioBuilder.tsx
-
   const applyQuickStressTest = async () => {
     const stressDecisions = stressLibrary.map((stress, index) => ({
+      scenario_id: activeScenarioId, 
       type: stress.type,
       name: stress.name,
       impact: stress.defaultImpact,
@@ -316,27 +340,31 @@ export function ScenarioBuilder() {
       duration: stress.duration,
     }));
 
-    const savedResults: Decision[] = [];
+    if (activeScenarioId === null) {
+      const tempResults = stressDecisions.map((p, idx) => ({ ...p, id: `temp-${Date.now()}-${idx}` }));
+      setDecisions([...decisions, ...tempResults as any]);
+      return;
+    }
 
+    const savedResults: Decision[] = [];
     for (const payload of stressDecisions) {
       try {
         const saved = await apiAddDecision(payload);
-        savedResults.push({ ...payload, id: String(saved.id) });
+        savedResults.push({ ...payload, id: String(saved.id) } as Decision);
       } catch (error) {
         console.error("Failed to sync stress test decision:", error);
       }
     }
-
     setDecisions([...decisions, ...savedResults]);
+    void refreshScenarios();
   };
-  // Add individual stress test
-  // Inside ScenarioBuilder.tsx
 
   const addStressTest = async (stressType: string) => {
     const stress = stressLibrary.find((entry) => entry.type === stressType);
     if (!stress) return;
 
     const payload = {
+      scenario_id: activeScenarioId, 
       type: stress.type,
       name: stress.name,
       impact: stress.defaultImpact,
@@ -347,15 +375,16 @@ export function ScenarioBuilder() {
     };
 
     try {
-      const saved = await apiAddDecision(payload); // Persist to DB
-      setDecisions((current) => [...current, fromApiDecision(saved as any)]);
+      if (activeScenarioId === null) {
+        setDecisions((current) => [...current, { ...payload, id: `temp-${Date.now()}` } as any]);
+      } else {
+        const saved = await apiAddDecision(payload);
+        setDecisions((current) => [...current, fromApiDecision(saved as any)]);
+        void refreshScenarios(); 
+      }
     } catch (err) {
       console.error("Failed to add stress test:", err);
     }
-  };
-
-  const deleteDecisionFromEditor = (id: string) => {
-    setDecisions((current) => current.filter((decision) => decision.id !== id));
   };
 
   const saveScenario = async () => {
@@ -382,8 +411,11 @@ export function ScenarioBuilder() {
           : await updateScenario(activeScenarioId, payload);
 
       await refreshScenarios();
-      loadScenarioIntoEditor(saved as ScenarioWithDetails);
-      setSuccess(activeScenarioId === null ? "Scenario created" : "Scenario updated");
+      
+      setActiveScenarioId(saved.id);
+      setDecisions((saved.decisions || []).map((d: any) => fromApiDecision(d)));
+      
+      setSuccess(activeScenarioId === null ? "Scenario created and Activated!" : "Scenario updated");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save scenario");
     } finally {
@@ -496,23 +528,36 @@ export function ScenarioBuilder() {
               {scenarios.map((scenario) => (
                 <div
                   key={scenario.id}
-                  className="flex items-center justify-between rounded-md border border-slate-700 px-3 py-2"
+                  className={`flex items-center justify-between rounded-md border px-3 py-2 transition-all ${
+                    activeScenarioId === scenario.id
+                      ? "border-blue-500 bg-blue-900/20"
+                      : "border-slate-700 hover:border-slate-500"
+                  }`}
                 >
-                  <button
-                    className="text-left"
-                    onClick={() => loadScenarioIntoEditor(scenario)}
-                    type="button"
+                  <div
+                    className="flex-1 cursor-pointer py-1"
+                    onClick={() => activateAndLoadScenario(scenario)}
                   >
-                    <p className="text-slate-100 font-medium">{scenario.name}</p>
-                    <p className="text-slate-400 text-xs">
+                    <div className="flex items-center gap-2">
+                      <p className={`font-medium ${activeScenarioId === scenario.id ? "text-blue-400" : "text-slate-100"}`}>
+                        {scenario.name}
+                      </p>
+                      {activeScenarioId === scenario.id && (
+                        <span className="px-2 py-0.5 rounded text-[10px] uppercase font-bold bg-blue-500 text-white">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-400 text-xs mt-1">
                       Decisions: {scenario.decisions.length} | Updated: {new Date(scenario.updated_at).toLocaleString()}
                     </p>
-                  </button>
+                  </div>
                   <Button
                     variant="ghost"
                     size="icon"
                     onClick={() => void deleteScenarioById(scenario.id)}
                     disabled={saving}
+                    className="ml-4"
                   >
                     <Trash2 className="w-4 h-4 text-red-400" />
                   </Button>
@@ -736,7 +781,7 @@ export function ScenarioBuilder() {
                         </div>
                       </div>
                       <button
-                        onClick={() => deleteDecision(decision.id)} // Change from deleteDecisionFromEditor to deleteDecision
+                        onClick={() => deleteDecision(decision.id)} 
                         className="p-2 hover:bg-red-900/30 rounded-lg transition-colors"
                         type="button"
                       >

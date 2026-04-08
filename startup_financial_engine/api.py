@@ -1,9 +1,10 @@
 from fastapi import FastAPI, Depends, HTTPException, status, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from pydantic import BaseModel,Field
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 import jwt
 from jwt.exceptions import InvalidTokenError
 import copy
@@ -30,13 +31,12 @@ from risk_signals import (
 app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"], # In development, this allows requests from anywhere
+    allow_origins=["http://localhost:5173"], 
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Dependency to get DB session
 def get_db():
     db = SessionLocal()
     try:
@@ -44,26 +44,21 @@ def get_db():
     finally:
         db.close()
 
-# The security scheme
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login")
 
-# Pydantic Schemas
 class UserCreate(BaseModel):
     email: str
-    password: str= Field(..., max_length=72)
+    password: str = Field(..., max_length=72)
 
 class Token(BaseModel):
     access_token: str
     token_type: str
 
 class SimulationRequest(BaseModel):
-    # Core Assumption Fields
     price_per_unit: float
     monthly_unit_sales: List[int]
     cost_per_unit: float
     revenue_growth_rate: float
-    
-    # Financial Fields (with defaults from main.py)
     rent: float = 2000
     payroll: float = 5000
     marketing: float = 1000
@@ -74,12 +69,9 @@ class SimulationRequest(BaseModel):
     loan_amount: float = 50000
     loan_interest_rate: float = 0.08
     equipment_life_years: int = 5
-    
-    # --- NEW FIELDS FOR INTERNAL EVENTS ---
     event_type: Optional[str] = None
     event_payload: Optional[Dict[str, Any]] = None
     scenario_id: Optional[int] = None
-
 
 class ScenarioDecisionIn(BaseModel):
     type: str
@@ -90,18 +82,15 @@ class ScenarioDecisionIn(BaseModel):
     ramp_months: int = 1
     duration_months: Optional[int] = None
 
-
 class ScenarioCreate(BaseModel):
     name: str = Field(..., min_length=1)
     description: Optional[str] = None
     decisions: List[ScenarioDecisionIn] = Field(default_factory=list)
 
-
 class ScenarioUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1)
     description: Optional[str] = None
     decisions: Optional[List[ScenarioDecisionIn]] = None
-
 
 def _serialize_decision(decision: ScenarioDecision) -> Dict[str, Any]:
     return {
@@ -117,7 +106,6 @@ def _serialize_decision(decision: ScenarioDecision) -> Dict[str, Any]:
         "created_at": decision.created_at,
     }
 
-
 def _serialize_scenario(scenario: Scenario) -> Dict[str, Any]:
     return {
         "id": scenario.id,
@@ -127,7 +115,6 @@ def _serialize_scenario(scenario: Scenario) -> Dict[str, Any]:
         "updated_at": scenario.updated_at,
         "decisions": [_serialize_decision(d) for d in sorted(scenario.decisions, key=lambda x: x.id)],
     }
-
 
 def _get_user_scenario(db: Session, user_id: int, scenario_id: int) -> Scenario:
     scenario = (
@@ -139,7 +126,6 @@ def _get_user_scenario(db: Session, user_id: int, scenario_id: int) -> Scenario:
         raise HTTPException(status_code=404, detail="Scenario not found")
     return scenario
 
-
 def _get_active_scenario(db: Session, user_id: int) -> Optional[Scenario]:
     return (
         db.query(Scenario)
@@ -147,7 +133,6 @@ def _get_active_scenario(db: Session, user_id: int) -> Optional[Scenario]:
         .order_by(Scenario.updated_at.desc(), Scenario.id.desc())
         .first()
     )
-
 
 def _decision_to_event_payload(decision: ScenarioDecision) -> Dict[str, Any]:
     payload = {
@@ -171,7 +156,6 @@ def _decision_to_event_payload(decision: ScenarioDecision) -> Dict[str, Any]:
 
     return payload
 
-
 def _decision_snapshot(decision: ScenarioDecision) -> Dict[str, Any]:
     return {
         "type": decision.type,
@@ -183,7 +167,6 @@ def _decision_snapshot(decision: ScenarioDecision) -> Dict[str, Any]:
         "duration_months": decision.duration_months,
     }
 
-# --- AUTHENTICATION ROUTES ---
 @app.post("/api/register")
 def register(user: UserCreate, db: Session = Depends(get_db)):
     db_user = db.query(User).filter(User.email == user.email).first()
@@ -210,7 +193,6 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
     access_token = create_access_token(data={"sub": user.email})
     return {"access_token": access_token, "token_type": "bearer"}
 
-# --- PROTECTED DEPENDENCY ---
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -230,7 +212,6 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
     return user
 
-# --- UPDATED SIMULATION ROUTE ---
 @app.post("/api/simulate")
 def simulate(
     request: SimulationRequest,
@@ -243,7 +224,6 @@ def simulate(
     from models.stress import StressTester
     tester = StressTester()
 
-    # 1. Map Assumptions
     base = StartupAssumptions(
         price_per_unit=request.price_per_unit,
         monthly_unit_sales=request.monthly_unit_sales,
@@ -266,10 +246,8 @@ def simulate(
         fixed_expense_growth_rate=0.04
     )
 
-    # 2. Calculate Day 0 Starting Cash
     starting_cash = (base.owner_equity + base.loan_amount) - (base.equipment_cost + base.buildout_cost)
 
-    # 3. Generate the 3-Year Baseline
     year1 = YearSimulator(base).run_year()
     year2_assumptions = apply_growth(base, forecast)
     year2 = YearSimulator(year2_assumptions).run_year()
@@ -277,7 +255,6 @@ def simulate(
     year3 = YearSimulator(year3_assumptions).run_year()
     
     baseline_timeline = year1 + year2 + year3
-
 
     selected_scenario = (
         _get_user_scenario(db, current_user.id, request.scenario_id)
@@ -320,10 +297,8 @@ def simulate(
         "WORST": worst_timeline
     }
 
-    # 5. Apply Internal Events using the Dispatcher
     apply_event_wrapper(timeline_map, request.event_type, request.event_payload)
 
-    # 6. Finalize Cash & Runway Metrics
     calculate_cash_metrics(baseline_timeline, starting_cash)
     calculate_cash_metrics(best_timeline, starting_cash)
     calculate_cash_metrics(expected_timeline, starting_cash)
@@ -600,36 +575,6 @@ def delete_simulation_run(
     db.commit()
     return Response(status_code=204)
 
-@app.post("/api/scenarios/decisions")
-def add_decision(
-    decision_data: dict,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    scenario = db.query(Scenario).filter(Scenario.user_id == current_user.id).first()
-    if not scenario:
-        scenario = Scenario(user_id=current_user.id, name="Active Scenario")
-        db.add(scenario)
-        db.commit()
-        db.refresh(scenario)
-
-    new_decision = ScenarioDecision(
-        scenario_id=scenario.id,
-        type=decision_data["type"],
-        name=decision_data.get("name", decision_data["type"]),
-        impact=float(decision_data["impact"]),
-        start_month=int(decision_data["startMonth"]),
-        lag_months=int(decision_data.get("lag", 0)),
-        ramp_months=int(decision_data.get("ramp", 1)),
-        duration_months=(
-            None if decision_data["duration"] == "permanent" else int(decision_data["duration"])
-        ),
-    )
-    db.add(new_decision)
-    db.commit()
-    db.refresh(new_decision)
-    return _serialize_decision(new_decision)
-
 
 @app.get("/api/scenarios/active/decisions")
 def get_active_decisions(
@@ -660,6 +605,63 @@ def get_active_decisions(
     ]
 
 
+@app.put("/api/scenarios/{scenario_id}/activate")
+def activate_scenario(
+    scenario_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    scenario = _get_user_scenario(db, current_user.id, scenario_id)
+    scenario.updated_at = func.now()
+    db.commit()
+    return {"message": "Activated"}
+
+
+@app.post("/api/scenarios/decisions")
+def add_decision(
+    decision_data: dict,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    scenario_id = decision_data.get("scenario_id")
+    
+    if scenario_id:
+        scenario = _get_user_scenario(db, current_user.id, int(scenario_id))
+    else:
+        scenario = (
+            db.query(Scenario)
+            .filter(Scenario.user_id == current_user.id)
+            .order_by(Scenario.updated_at.desc())
+            .first()
+        )
+    
+    if not scenario:
+        scenario = Scenario(user_id=current_user.id, name="Active Scenario")
+        db.add(scenario)
+        db.commit()
+        db.refresh(scenario)
+
+    new_decision = ScenarioDecision(
+        scenario_id=scenario.id,
+        type=decision_data["type"],
+        name=decision_data.get("name", decision_data["type"]),
+        impact=float(decision_data["impact"]),
+        start_month=int(decision_data["startMonth"]),
+        lag_months=int(decision_data.get("lag", 0)),
+        ramp_months=int(decision_data.get("ramp", 1)),
+        duration_months=(
+            None if decision_data["duration"] == "permanent" else int(decision_data["duration"])
+        ),
+    )
+    
+    scenario.updated_at = func.now()
+    
+    db.add(new_decision)
+    db.commit()
+    db.refresh(new_decision)
+    return _serialize_decision(new_decision)
+
+
 @app.delete("/api/scenarios/decisions/{decision_id}")
 def delete_decision(
     decision_id: int,
@@ -677,6 +679,11 @@ def delete_decision(
     )
     if not decision:
         raise HTTPException(status_code=404, detail="Decision not found")
+    
+    scenario = db.query(Scenario).filter(Scenario.id == decision.scenario_id).first()
+    if scenario:
+        scenario.updated_at = func.now()
+
     db.delete(decision)
     db.commit()
     return {"message": "Deleted"}
